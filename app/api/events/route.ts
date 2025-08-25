@@ -6,15 +6,21 @@ type TEvent = {
   idLeague?: string;
   strLeague?: string;
   strSeason?: string;
-  dateEvent?: string;   // YYYY-MM-DD
-  strTime?: string;     // HH:MM:SS
-  strTimestamp?: string; // ISO se presente
+  dateEvent?: string;       // YYYY-MM-DD
+  strTime?: string;         // HH:MM:SS
+  strTimestamp?: string;    // ISO se presente
   intRound?: string | number;
   idHomeTeam?: string;
   idAwayTeam?: string;
   strHomeTeam?: string;
   strAwayTeam?: string;
-  // arricchimenti futuri: homeBadge / awayBadge
+};
+
+type DebugEntry = {
+  at: string;
+  op: string;
+  url?: string;
+  error?: string;
 };
 
 function parseLeaguesEnv(raw?: string) {
@@ -27,14 +33,11 @@ function parseLeaguesEnv(raw?: string) {
       return { compId, idLeague };
     });
 }
+
 function leagueIdFromCompId(compId: string) {
   return parseLeaguesEnv(process.env.THESPORTSDB_LEAGUES).find((l) => l.compId === compId)?.idLeague;
 }
-function absoluteUrl(base: string | undefined, path: string) {
-  const b = (base ?? "").replace(/\/$/, "");
-  const p = path.startsWith("/") ? path : `/${path}`;
-  return `${b}${p}`;
-}
+
 function sortByKickoff(events: TEvent[]) {
   const toMs = (e: TEvent) => {
     if (e.strTimestamp) {
@@ -49,10 +52,14 @@ function sortByKickoff(events: TEvent[]) {
   return [...events].sort((a, b) => toMs(a) - toMs(b));
 }
 
-async function fetchJSON(url: string) {
+async function fetchJSON<T>(url: string): Promise<T> {
   const res = await fetch(url, { next: { revalidate: 0 } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  return (await res.json()) as T;
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 export const dynamic = "force-dynamic";
@@ -61,9 +68,9 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const compId = searchParams.get("compId") || "";
   const season = searchParams.get("season") || process.env.THESPORTSDB_SEASON || "2025-2026";
-  const debug = searchParams.get("debug") === "1" || searchParams.get("_debug") === "1";
+  const debugWanted = searchParams.get("debug") === "1" || searchParams.get("_debug") === "1";
 
-  const _debug: any[] = [];
+  const _debug: DebugEntry[] = [];
 
   if (!compId) {
     return NextResponse.json(
@@ -86,44 +93,43 @@ export async function GET(req: Request) {
   async function tryEventsSeason(): Promise<TEvent[]> {
     const url = `${base}/${key}/eventsseason.php?id=${idLeague}&s=${encodeURIComponent(season)}`;
     _debug.push({ at: new Date().toISOString(), op: "tsdb:eventsseason", url });
-    const json = await fetchJSON(url);
-    return (json?.events as TEvent[] | null) || [];
+    const json = await fetchJSON<{ events?: TEvent[] | null }>(url);
+    return json.events ?? [];
   }
   async function tryNextLeague(): Promise<TEvent[]> {
     const url = `${base}/${key}/eventsnextleague.php?id=${idLeague}`;
     _debug.push({ at: new Date().toISOString(), op: "tsdb:eventsnextleague", url });
-    const json = await fetchJSON(url);
-    return (json?.events as TEvent[] | null) || [];
+    const json = await fetchJSON<{ events?: TEvent[] | null }>(url);
+    return json.events ?? [];
   }
   async function tryPastLeague(): Promise<TEvent[]> {
     const url = `${base}/${key}/eventspastleague.php?id=${idLeague}`;
     _debug.push({ at: new Date().toISOString(), op: "tsdb:eventspastleague", url });
-    const json = await fetchJSON(url);
-    return (json?.events as TEvent[] | null) || [];
+    const json = await fetchJSON<{ events?: TEvent[] | null }>(url);
+    return json.events ?? [];
   }
 
   let events: TEvent[] = [];
   try {
     events = await tryEventsSeason();
-  } catch (e: any) {
-    _debug.push({ at: new Date().toISOString(), op: "eventsseason:error", error: String(e) });
+  } catch (e: unknown) {
+    _debug.push({ at: new Date().toISOString(), op: "eventsseason:error", error: errMsg(e) });
   }
   if (!events.length) {
     try {
       events = await tryNextLeague();
-    } catch (e: any) {
-      _debug.push({ at: new Date().toISOString(), op: "eventsnextleague:error", error: String(e) });
+    } catch (e: unknown) {
+      _debug.push({ at: new Date().toISOString(), op: "eventsnextleague:error", error: errMsg(e) });
     }
   }
   if (!events.length) {
     try {
       events = await tryPastLeague();
-    } catch (e: any) {
-      _debug.push({ at: new Date().toISOString(), op: "eventspastleague:error", error: String(e) });
+    } catch (e: unknown) {
+      _debug.push({ at: new Date().toISOString(), op: "eventspastleague:error", error: errMsg(e) });
     }
   }
 
-  // Fallback mock se ancora vuoto
   if (!events.length) {
     events = [
       {
@@ -144,7 +150,7 @@ export async function GET(req: Request) {
   events = sortByKickoff(events);
 
   return NextResponse.json(
-    { events, _debug: debug ? _debug : undefined },
+    { events, _debug: debugWanted ? _debug : undefined },
     { status: 200 }
   );
 }

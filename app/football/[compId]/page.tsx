@@ -13,6 +13,13 @@ type Event = {
   awayBadge: string | null;
 };
 
+type DebugEntry = {
+  at: string;
+  op: string;
+  url?: string;
+  error?: string;
+};
+
 function absoluteUrl(base: string | undefined, path: string) {
   const b = (base ?? "").replace(/\/$/, "");
   const p = path.startsWith("/") ? path : `/${path}`;
@@ -28,7 +35,7 @@ export default async function FootballCompPage({
   const base = process.env.NEXT_PUBLIC_FRONT_BASE || "http://localhost:3000";
   const url = absoluteUrl(base, `/api/events?compId=${encodeURIComponent(compId)}&debug=1`);
   const res = await fetch(url, { cache: "no-store" });
-  const data = (await res.json()) as { events: Event[]; _debug?: any[] };
+  const data = (await res.json()) as { events: Event[]; _debug?: DebugEntry[] };
   const events = data.events ?? [];
 
   return (
